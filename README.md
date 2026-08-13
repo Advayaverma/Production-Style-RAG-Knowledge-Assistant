@@ -6,7 +6,7 @@ A production-style Retrieval-Augmented Generation (RAG) knowledge assistant buil
 
 ## Current Progress & Architecture
 
-The system has completed **Phase 1 (Ingestion & Text Processing)** and **Phase 2 (FAISS Indexing & basic RAG)**, providing a fully tested local retrieval pipeline:
+The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (FAISS Indexing & basic RAG)**, and **Step 7 (Structured Source Citations API)**, providing a fully tested local retrieval pipeline and FastAPI backend REST API:
 
 ```
                   ┌─────────────────┐
@@ -59,6 +59,12 @@ User Question ──→ Query Embedding
 rag-knowledge-assistant/
 ├── app/
 │   ├── __init__.py
+│   ├── services.py          # Shared singleton handlers (model, vector index)
+│   ├── main.py              # FastAPI server entry point
+│   ├── api/
+│   │   ├── __init__.py
+│   │   ├── documents.py     # Document uploading and ingestion router
+│   │   └── chat.py          # RAG grounded query and chat router
 │   ├── ingestion/
 │   │   ├── __init__.py
 │   │   ├── parser.py        # Extracts text page-by-page from uploads
@@ -79,9 +85,11 @@ rag-knowledge-assistant/
 │   ├── __init__.py
 │   ├── test_parser.py
 │   ├── test_chunker.py
-│   └── test_vector_search.py
+│   ├── test_vector_search.py
+│   └── test_api.py          # Integration tests for endpoints
 ├── .env.example             # Template for API keys
 ├── .env                     # Local environment file (API keys config)
+├── .gitignore               # Configured file excludes
 ├── pytest.ini               # Pytest configurations
 ├── requirements.txt         # Project dependencies
 └── README.md                # Documentation
@@ -111,12 +119,25 @@ HOST=0.0.0.0
 GEMINI_API_KEY=your-gemini-api-key-here
 ```
 
+### 3. Start the Backend API Server
+Start the FastAPI server locally:
+
+```powershell
+# Using the main runner
+.venv\Scripts\python app/main.py
+
+# Or directly through uvicorn
+.venv\Scripts\python -m uvicorn app.main:app --reload
+```
+
+The interactive Swagger API documentation will be available at `http://localhost:8000/docs`.
+
 ---
 
 ## Running Verification & Tests
 
 ### Run Automated Unit Tests
-Our unit test suite covers parsing logic, chunk boundaries, metadata retention, and FAISS indexing:
+Our unit test suite covers parsing logic, chunk boundaries, metadata retention, FAISS indexing, and backend REST APIs:
 
 ```powershell
 .venv\Scripts\python -m pytest
@@ -137,7 +158,10 @@ Our unit test suite covers parsing logic, chunk boundaries, metadata retention, 
 ---
 
 ## Upcoming Phases
-* **Step 7:** Structured Source Citations API (mapping generated responses to chunk JSON blocks).
 * **Step 8:** BM25 Sparse Keyword Search integration (Hybrid Search).
 * **Step 9:** Cross-Encoder Reranker integration.
 * **Step 10:** Evaluation metrics (Recall@K, MRR) implementation.
+* **Step 11:** Semantic caching.
+* **Step 12:** React frontend implementation.
+* **Step 13:** Dockerization.
+* **Step 14:** In-depth benchmarking and latency evaluation.
