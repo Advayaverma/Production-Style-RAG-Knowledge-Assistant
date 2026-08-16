@@ -1,7 +1,11 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from typing import List
-from app.services import get_embedding_generator, get_faiss_index
+from typing import List, Literal, Optional
+from app.services import (
+    get_faiss_index,
+    get_bm25_index,
+    get_hybrid_retriever
+)
 from app.generation.llm import LLMGenerator
 from app.generation.prompts import RAG_SYSTEM_PROMPT, RAG_USER_TEMPLATE
 
@@ -11,11 +15,25 @@ llm = LLMGenerator()
 class QueryRequest(BaseModel):
     query: str = Field(..., description="The user question to be answered by the assistant.")
     top_k: int = Field(5, ge=1, le=20, description="The maximum number of relevant document chunks to retrieve.")
+    mode: Literal["hybrid", "dense", "sparse"] = Field(
+        "hybrid",
+        description="Retrieval mode: 'hybrid' (FAISS + BM25), 'dense' (FAISS only), or 'sparse' (BM25 only)."
+    )
+    fusion_strategy: Literal["rrf", "weighted"] = Field(
+        "rrf",
+        description="Fusion strategy for hybrid search: 'rrf' (Reciprocal Rank Fusion) or 'weighted' (Score normalization)."
+    )
+    alpha: float = Field(
+        0.5,
+        ge=0.0,
+        le=1.0,
+        description="Weight for dense embeddings in weighted score fusion (0.0 = BM25 only, 1.0 = FAISS only)."
+    )
     similarity_threshold: float = Field(
-        0.3, 
+        0.0, 
         ge=-1.0, 
         le=1.0, 
-        description="Minimum cosine similarity threshold to filter irrelevant chunks and mitigate hallucinations."
+        description="Minimum score threshold to filter irrelevant chunks and mitigate hallucinations."
     )
 
 class SourceCitation(BaseModel):
@@ -29,42 +47,52 @@ class QueryResponse(BaseModel):
 
 @router.post("/query", response_model=QueryResponse)
 async def query_rag(request: QueryRequest):
-    """Processes a user question: retrieves relevant chunks, validates confidence threshold, 
-    grounds the prompt, and queries the LLM to get a structured response with citations.
+    """Processes a user question: retrieves relevant chunks using Hybrid (Dense + Sparse) search,
+    filters by confidence threshold, constructs the grounded prompt, and queries the LLM.
     """
     try:
         faiss_index = get_faiss_index()
+        bm25_index = get_bm25_index()
         
-        # 1. Check if index is empty
-        if faiss_index.index.ntotal == 0:
+        # 1. Check if indices are empty
+        if faiss_index.index.ntotal == 0 and bm25_index.corpus_size == 0:
             return QueryResponse(
                 answer="No documents have been indexed yet. Please upload a document to begin.",
                 sources=[]
             )
             
-        # 2. Embed the query
-        embed_gen = get_embedding_generator()
-        query_vector = embed_gen.generate(request.query)
+        # 2. Retrieve top-k chunks using HybridRetriever
+        retriever = get_hybrid_retriever()
+        retrieved = retriever.search(
+            query=request.query,
+            top_k=request.top_k,
+            mode=request.mode,
+            fusion_strategy=request.fusion_strategy,
+            alpha=request.alpha
+        )
         
-        # 3. Retrieve top-k closest vectors
-        retrieved = faiss_index.search(query_vector, top_k=request.top_k)
         if not retrieved:
             return QueryResponse(
                 answer="I couldn't find enough relevant information in the uploaded documents to answer this question.",
                 sources=[]
             )
             
-        # 4. Filter by similarity threshold
-        filtered_retrieved = [(chunk, score) for chunk, score in retrieved if score >= request.similarity_threshold]
+        # 3. Filter by similarity/score threshold if specified (> 0.0)
+        if request.similarity_threshold > 0.0:
+            filtered_retrieved = [
+                (chunk, score) for chunk, score in retrieved if score >= request.similarity_threshold
+            ]
+        else:
+            filtered_retrieved = retrieved
         
-        # If no chunks pass the threshold, reject query to avoid hallucination
+        # If no chunks pass threshold, reject query to avoid hallucination
         if not filtered_retrieved:
             return QueryResponse(
                 answer="I couldn't find enough relevant information in the uploaded documents to answer this question.",
                 sources=[]
             )
             
-        # 5. Build context string and source citations
+        # 4. Build context string and source citations
         context_parts = []
         sources = []
         
@@ -85,14 +113,14 @@ async def query_rag(request: QueryRequest):
                     text=chunk_text
                 ))
                 
-        # 6. Format RAG prompt
+        # 5. Format RAG prompt
         context_blocks_str = "\n\n".join(context_parts)
         user_prompt = RAG_USER_TEMPLATE.format(
             context_blocks=context_blocks_str,
             question=request.query
         )
         
-        # 7. Generate answer from LLM
+        # 6. Generate answer from LLM
         answer = llm.generate(prompt=user_prompt, system_instruction=RAG_SYSTEM_PROMPT)
         
         return QueryResponse(
@@ -101,6 +129,8 @@ async def query_rag(request: QueryRequest):
         )
         
     except Exception as e:
+        if isinstance(e, HTTPException):
+            raise e
         raise HTTPException(
             status_code=500,
             detail=f"An error occurred while processing the RAG query: {str(e)}"

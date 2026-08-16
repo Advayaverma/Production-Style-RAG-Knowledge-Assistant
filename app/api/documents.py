@@ -3,7 +3,12 @@ from pathlib import Path
 from fastapi import APIRouter, UploadFile, File, Query, HTTPException
 from app.ingestion.parser import DocumentParser
 from app.ingestion.chunker import DocumentChunker
-from app.services import get_embedding_generator, get_faiss_index, save_faiss_index
+from app.services import (
+    get_embedding_generator,
+    get_faiss_index,
+    get_bm25_index,
+    save_indices
+)
 
 router = APIRouter()
 
@@ -21,7 +26,8 @@ async def upload_document(
     """Uploads and indexes a PDF, TXT, or MD document.
     
     Extracts text, splits it into chunks with metadata using the chosen strategy, 
-    computes embeddings locally, and inserts them into the FAISS index.
+    computes embeddings locally, and inserts chunks into both the FAISS dense index
+    and BM25 sparse keyword index for Hybrid Search.
     """
     suffix = Path(file.filename).suffix.lower()
     if suffix not in [".pdf", ".txt", ".text", ".md", ".markdown"]:
@@ -63,17 +69,21 @@ async def upload_document(
                 detail="No non-empty text chunks could be generated from the document."
             )
             
-        # Generate embeddings
+        # 1. Generate embeddings for FAISS dense vector search
         embed_gen = get_embedding_generator()
         texts = [chunk["text"] for chunk in chunks]
         embeddings = embed_gen.generate(texts)
         
-        # Add to global FAISS index
+        # 2. Add chunks to FAISS dense index
         faiss_index = get_faiss_index()
         faiss_index.add_chunks(chunks, embeddings)
         
-        # Persist index changes to disk
-        save_faiss_index()
+        # 3. Add chunks to BM25 sparse keyword index
+        bm25_index = get_bm25_index()
+        bm25_index.add_chunks(chunks)
+        
+        # 4. Persist both index changes to disk
+        save_indices()
         
         return {
             "status": "success",
@@ -85,7 +95,8 @@ async def upload_document(
                 "overlap": overlap,
                 "pages_parsed": len(pages),
                 "chunks_generated": len(chunks),
-                "total_indexed_vectors": faiss_index.index.ntotal
+                "total_indexed_vectors": faiss_index.index.ntotal,
+                "total_indexed_sparse_docs": bm25_index.corpus_size
             }
         }
         

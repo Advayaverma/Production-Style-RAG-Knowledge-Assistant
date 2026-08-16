@@ -4,14 +4,14 @@ import pytest
 from fastapi.testclient import TestClient
 from unittest.mock import patch
 from app.main import app
-from app.services import reset_faiss_index, get_faiss_index
+from app.services import reset_indices, get_faiss_index, get_bm25_index
 
 client = TestClient(app)
 
 @pytest.fixture(autouse=True)
 def clean_index():
-    """Fixture to ensure the index is reset for each test."""
-    reset_faiss_index()
+    """Fixture to ensure both FAISS and BM25 indices are reset for each test."""
+    reset_indices()
     yield
 
 def test_api_root():
@@ -22,7 +22,6 @@ def test_api_root():
 
 def test_upload_invalid_extension():
     """Verify that unsupported extensions are rejected."""
-    # Send a dummy .png file
     file_data = {"file": ("test.png", b"fake image bytes", "image/png")}
     response = client.post("/api/documents/upload", files=file_data)
     assert response.status_code == 400
@@ -37,15 +36,15 @@ def test_upload_invalid_strategy():
 
 def test_query_empty_index():
     """Verify response behavior when index is empty."""
-    query_payload = {"query": "What is overfitting?", "top_k": 3, "similarity_threshold": 0.2}
+    query_payload = {"query": "What is overfitting?", "top_k": 3}
     response = client.post("/api/chat/query", json=query_payload)
     assert response.status_code == 200
     data = response.json()
     assert "No documents have been indexed yet" in data["answer"]
     assert data["sources"] == []
 
-def test_upload_and_query_flow():
-    """Verify end-to-end integration: uploading document, vector search, and RAG query response."""
+def test_upload_and_hybrid_query_flow():
+    """Verify end-to-end integration: uploading document, dual indexing, and hybrid RAG query response."""
     # 1. Ingest document
     file_content = (
         "Gradient descent is an optimization algorithm used to minimize some function by iteratively "
@@ -64,15 +63,20 @@ def test_upload_and_query_flow():
     assert upload_data["status"] == "success"
     assert upload_data["data"]["filename"] == "optimization.txt"
     assert upload_data["data"]["chunks_generated"] > 0
+    assert upload_data["data"]["total_indexed_vectors"] > 0
+    assert upload_data["data"]["total_indexed_sparse_docs"] > 0
     
-    # Verify vector count in global index is updated
-    index = get_faiss_index()
-    assert index.index.ntotal > 0
+    # Verify index state
+    faiss_idx = get_faiss_index()
+    bm25_idx = get_bm25_index()
+    assert faiss_idx.index.ntotal > 0
+    assert bm25_idx.corpus_size > 0
 
     # 2. Query with high threshold (should filter out chunks)
     query_payload = {
         "query": "How does cooking pasta work?", 
         "top_k": 2, 
+        "mode": "dense",
         "similarity_threshold": 0.95
     }
     response = client.post("/api/chat/query", json=query_payload)
@@ -81,27 +85,52 @@ def test_upload_and_query_flow():
     assert "I couldn't find enough relevant information" in data["answer"]
     assert data["sources"] == []
 
-    # 3. Query with normal threshold
-    # Mock LLM API generation call to avoid network calls and API key checks
+    # 3. Query with Hybrid Mode (default RRF)
     with patch("app.api.chat.llm.generate") as mock_generate:
         mock_generate.return_value = "Gradient descent is an optimization algorithm used to minimize training loss."
         
         query_payload = {
             "query": "What is gradient descent?", 
             "top_k": 2, 
-            "similarity_threshold": 0.1
+            "mode": "hybrid",
+            "fusion_strategy": "rrf"
         }
         response = client.post("/api/chat/query", json=query_payload)
         
         assert response.status_code == 200
         data = response.json()
         
-        # Verify mocked LLM answer
         assert "optimization algorithm" in data["answer"]
-        # Verify structured sources exist
         assert len(data["sources"]) > 0
         assert data["sources"][0]["document"] == "optimization.txt"
         assert "Gradient descent" in data["sources"][0]["text"]
-        
-        # Verify mock was called
         mock_generate.assert_called_once()
+
+    # 4. Query with Sparse (BM25) Mode
+    with patch("app.api.chat.llm.generate") as mock_generate:
+        mock_generate.return_value = "BM25 keyword search response."
+        query_payload = {
+            "query": "steepest descent optimization", 
+            "top_k": 1, 
+            "mode": "sparse"
+        }
+        response = client.post("/api/chat/query", json=query_payload)
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data["sources"]) > 0
+        assert "optimization.txt" in data["sources"][0]["document"]
+
+    # 5. Query with Weighted Hybrid Mode
+    with patch("app.api.chat.llm.generate") as mock_generate:
+        mock_generate.return_value = "Weighted hybrid response."
+        query_payload = {
+            "query": "machine learning parameters", 
+            "top_k": 2, 
+            "mode": "hybrid",
+            "fusion_strategy": "weighted",
+            "alpha": 0.6
+        }
+        response = client.post("/api/chat/query", json=query_payload)
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data["sources"]) > 0

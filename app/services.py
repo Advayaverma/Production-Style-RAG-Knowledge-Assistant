@@ -2,14 +2,18 @@ import os
 from pathlib import Path
 from app.ingestion.embeddings import EmbeddingGenerator
 from app.retrieval.vector_search import FAISSIndex
+from app.retrieval.bm25_search import BM25Index
+from app.retrieval.hybrid_search import HybridRetriever
 
-# Directory for index storage
+# Directories for index storage
 DATA_DIR = Path("data")
-INDEX_DIR = DATA_DIR / "faiss_index"
+FAISS_DIR = DATA_DIR / "faiss_index"
+BM25_DIR = DATA_DIR / "bm25_index"
 
 # Singletons initialized on demand
 _embed_gen = None
 _faiss_index = None
+_bm25_index = None
 
 def get_embedding_generator() -> EmbeddingGenerator:
     """Gets or initializes the global singleton for EmbeddingGenerator."""
@@ -24,26 +28,57 @@ def get_faiss_index() -> FAISSIndex:
     """
     global _faiss_index
     if _faiss_index is None:
-        if INDEX_DIR.exists() and (INDEX_DIR / "index.faiss").exists() and (INDEX_DIR / "metadata.json").exists():
-            _faiss_index = FAISSIndex.load(INDEX_DIR)
+        if FAISS_DIR.exists() and (FAISS_DIR / "index.faiss").exists() and (FAISS_DIR / "metadata.json").exists():
+            _faiss_index = FAISSIndex.load(FAISS_DIR)
         else:
-            # Initialize empty index with the right dimensions (typically 384)
             embed_gen = get_embedding_generator()
             _faiss_index = FAISSIndex(dimension=embed_gen.embedding_dim)
     return _faiss_index
 
-def save_faiss_index():
-    """Saves the current state of the global FAISS index to disk."""
-    global _faiss_index
-    if _faiss_index is not None:
-        INDEX_DIR.mkdir(parents=True, exist_ok=True)
-        _faiss_index.save(INDEX_DIR)
+def get_bm25_index() -> BM25Index:
+    """Gets or initializes the global singleton for BM25Index.
+    If a saved index exists on disk, it loads it; otherwise it initializes a new one.
+    """
+    global _bm25_index
+    if _bm25_index is None:
+        if BM25_DIR.exists() and (BM25_DIR / "bm25_index.json").exists():
+            _bm25_index = BM25Index.load(BM25_DIR)
+        else:
+            _bm25_index = BM25Index()
+    return _bm25_index
 
-def reset_faiss_index():
-    """Resets the global index in memory and on disk (useful for testing or clearing)."""
-    global _faiss_index
+def get_hybrid_retriever() -> HybridRetriever:
+    """Gets or initializes a HybridRetriever combining FAISS and BM25 indices."""
+    return HybridRetriever(
+        faiss_index=get_faiss_index(),
+        bm25_index=get_bm25_index(),
+        embedding_generator=get_embedding_generator()
+    )
+
+def save_indices():
+    """Saves both the FAISS index and BM25 index to disk."""
+    global _faiss_index, _bm25_index
+    if _faiss_index is not None:
+        FAISS_DIR.mkdir(parents=True, exist_ok=True)
+        _faiss_index.save(FAISS_DIR)
+    if _bm25_index is not None:
+        BM25_DIR.mkdir(parents=True, exist_ok=True)
+        _bm25_index.save(BM25_DIR)
+
+def save_faiss_index():
+    """Alias to save_indices for backward compatibility."""
+    save_indices()
+
+def reset_indices():
+    """Resets both FAISS and BM25 indices in memory and on disk."""
+    global _faiss_index, _bm25_index
     embed_gen = get_embedding_generator()
     _faiss_index = FAISSIndex(dimension=embed_gen.embedding_dim)
+    _bm25_index = BM25Index()
     
-    # Save the cleared index
-    save_faiss_index()
+    # Save the cleared indices
+    save_indices()
+
+def reset_faiss_index():
+    """Alias to reset_indices for backward compatibility."""
+    reset_indices()

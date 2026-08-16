@@ -1,12 +1,12 @@
 # RAG Knowledge Assistant
 
-A production-style Retrieval-Augmented Generation (RAG) knowledge assistant built from scratch in Python. This project implements a modular document processing, vector search, and LLM-grounded QA pipeline, designed for performance evaluation and comparison of search retrieval methods.
+A production-style Retrieval-Augmented Generation (RAG) knowledge assistant built from scratch in Python. This project implements a modular document processing, vector search, sparse keyword retrieval, hybrid fusion, and LLM-grounded QA pipeline, designed for performance evaluation and comparison of search retrieval methods.
 
 ---
 
 ## Current Progress & Architecture
 
-The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (FAISS Indexing & basic RAG)**, and **Step 7 (Structured Source Citations API)**, providing a fully tested local retrieval pipeline and FastAPI backend REST API:
+The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (FAISS Indexing & basic RAG)**, **Step 7 (Structured Source Citations API)**, and **Phase 8 (BM25 Sparse Keyword & Hybrid Search with RRF / Alpha Fusion)**:
 
 ```
                   ┌─────────────────┐
@@ -18,21 +18,28 @@ The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (F
                   └────────┬────────┘
                            ↓
                   ┌─────────────────┐
-                  │  Text Chunker   │ (Configurable word/char/sentence sliding window)
-                  └────────┬────────┘
+                  │  Text Chunker   │ (Configurable sliding window)
+                  └────┬───────┬────┘
+                       │       │
+         ┌─────────────┘       └─────────────┐
+         ↓                                   ↓
+┌─────────────────┐                 ┌─────────────────┐
+│ Dense Embeddings│                 │ BM25 Inverted   │
+│ (MiniLM vectors)│                 │   Index (TF/IDF)│
+└────────┬────────┘                 └────────┬────────┘
+         ↓                                   ↓
+┌─────────────────┐                 ┌─────────────────┐
+│ FAISS IndexFlatIP│                │   BM25 Index    │
+└────────┬────────┘                 └────────┬────────┘
+         │                                   │
+         └─────────────┐       ┌─────────────┘
+                       ↓       ↓
+             ┌───────────────────────────┐
+             │     Hybrid Retriever      │ (RRF / Weighted Score Fusion)
+             └─────────────┬─────────────┘
                            ↓
                   ┌─────────────────┐
-                  │   Embeddings    │ (Local all-MiniLM-L6-v2 vectors)
-                  └────────┬────────┘
-                           ↓
-                  ┌─────────────────┐
-                  │  Vector Store   │ (FAISS Cosine Similarity index)
-                  └────────┬────────┘
-                           ↑
-User Question ──→ Query Embedding
-                           ↓
-                  ┌─────────────────┐
-                  │ Context Builder │ (Grounded prompts with sources)
+                  │ Context Builder │ (Grounded prompts with citations)
                   └────────┬────────┘
                            ↓
                   ┌─────────────────┐
@@ -48,7 +55,9 @@ User Question ──→ Query Embedding
 * **Document Parser:** Page-aware PDF parsing (via `pypdf`), markdown, and plain text processing.
 * **Flexible Chunker:** Splits text into manageable sections using words, characters, sentences, or paragraphs with user-configured sliding window overlap.
 * **Dense Embedding Generation:** Locally computes 384-dimension embeddings using `all-MiniLM-L6-v2` via `sentence-transformers`.
-* **FAISS Vector Search:** Indexes embeddings using Inner Product indexing (`IndexFlatIP`) with L2 normalization to compute Cosine Similarity. Supports saving and loading index directories.
+* **FAISS Vector Search:** Indexes embeddings using Inner Product indexing (`IndexFlatIP`) with L2 normalization for Cosine Similarity.
+* **BM25 Sparse Keyword Search:** Self-contained BM25Okapi inverted index engine with term frequency saturation, document length normalization, and IDF smoothing.
+* **Hybrid Search (RRF & Weighted Fusion):** Combines dense vector semantic relevance with sparse keyword precision using Reciprocal Rank Fusion (RRF) or Alpha-Weighted Min-Max score fusion. Supports `hybrid`, `dense`, and `sparse` search modes.
 * **Direct LLM HTTP Client:** Fast and lightweight HTTP connection to Google's Gemini API (`gemini-1.5-flash`), featuring prompt grounding rules to prevent model hallucinations.
 
 ---
@@ -59,12 +68,12 @@ User Question ──→ Query Embedding
 rag-knowledge-assistant/
 ├── app/
 │   ├── __init__.py
-│   ├── services.py          # Shared singleton handlers (model, vector index)
+│   ├── services.py          # Shared singleton handlers (model, FAISS, BM25, Hybrid)
 │   ├── main.py              # FastAPI server entry point
 │   ├── api/
 │   │   ├── __init__.py
-│   │   ├── documents.py     # Document uploading and ingestion router
-│   │   └── chat.py          # RAG grounded query and chat router
+│   │   ├── documents.py     # Dual document uploading and indexing router
+│   │   └── chat.py          # Hybrid RAG grounded query and chat router
 │   ├── ingestion/
 │   │   ├── __init__.py
 │   │   ├── parser.py        # Extracts text page-by-page from uploads
@@ -72,7 +81,9 @@ rag-knowledge-assistant/
 │   │   └── embeddings.py    # Local Sentence Transformer embeddings manager
 │   ├── retrieval/
 │   │   ├── __init__.py
-│   │   └── vector_search.py # FAISS vector indexer and search manager
+│   │   ├── vector_search.py # FAISS vector indexer and search manager
+│   │   ├── bm25_search.py   # BM25Okapi sparse keyword indexer
+│   │   └── hybrid_search.py # Hybrid search manager (RRF & Weighted Score fusion)
 │   └── generation/
 │       ├── __init__.py
 │       ├── prompts.py       # RAG context formatting templates
@@ -80,12 +91,15 @@ rag-knowledge-assistant/
 ├── data/                    # Storage folder for uploaded files and indexes
 ├── scratch/
 │   ├── test_ingestion.py    # Verify parsing, chunking, and local embeddings
-│   └── test_rag.py          # Verify FAISS indexing and prompt retrieval end-to-end
+│   ├── test_rag.py          # Verify FAISS indexing and prompt retrieval end-to-end
+│   └── test_hybrid.py       # Compare Dense, Sparse (BM25), and Hybrid (RRF) search
 ├── tests/
 │   ├── __init__.py
 │   ├── test_parser.py
 │   ├── test_chunker.py
 │   ├── test_vector_search.py
+│   ├── test_bm25.py
+│   ├── test_hybrid_search.py
 │   └── test_api.py          # Integration tests for endpoints
 ├── .env.example             # Template for API keys
 ├── .env                     # Local environment file (API keys config)
@@ -137,7 +151,7 @@ The interactive Swagger API documentation will be available at `http://localhost
 ## Running Verification & Tests
 
 ### Run Automated Unit Tests
-Our unit test suite covers parsing logic, chunk boundaries, metadata retention, FAISS indexing, and backend REST APIs:
+Our unit test suite covers parsing logic, chunk boundaries, FAISS dense indexing, BM25 sparse indexing, RRF / Weighted Hybrid fusion, and REST APIs:
 
 ```powershell
 .venv\Scripts\python -m pytest
@@ -150,7 +164,12 @@ Our unit test suite covers parsing logic, chunk boundaries, metadata retention, 
    .venv\Scripts\python scratch/test_ingestion.py
    ```
 
-2. **Verify RAG Retrieval Pipeline:** Ingests document data, populates FAISS, retrieves query context blocks, constructs the prompt, and queries the LLM:
+2. **Verify Hybrid Search Pipeline:** Demonstrates Dense vs Sparse vs Hybrid (RRF) retrieval side-by-side:
+   ```powershell
+   .venv\Scripts\python scratch/test_hybrid.py
+   ```
+
+3. **Verify End-to-End RAG:** Ingests document data, retrieves query context blocks, and queries the LLM:
    ```powershell
    .venv\Scripts\python scratch/test_rag.py
    ```
@@ -158,10 +177,10 @@ Our unit test suite covers parsing logic, chunk boundaries, metadata retention, 
 ---
 
 ## Upcoming Phases
-* **Step 8:** BM25 Sparse Keyword Search integration (Hybrid Search).
 * **Step 9:** Cross-Encoder Reranker integration.
 * **Step 10:** Evaluation metrics (Recall@K, MRR) implementation.
 * **Step 11:** Semantic caching.
 * **Step 12:** React frontend implementation.
 * **Step 13:** Dockerization.
 * **Step 14:** In-depth benchmarking and latency evaluation.
+
