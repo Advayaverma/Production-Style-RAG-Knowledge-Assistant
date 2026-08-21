@@ -6,7 +6,7 @@ A production-style Retrieval-Augmented Generation (RAG) knowledge assistant buil
 
 ## Current Progress & Architecture
 
-The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (FAISS Indexing & basic RAG)**, **Step 7 (Structured Source Citations API)**, and **Phase 8 (BM25 Sparse Keyword & Hybrid Search with RRF / Alpha Fusion)**:
+The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (FAISS Indexing & basic RAG)**, **Step 7 (Structured Source Citations API)**, **Phase 8 (BM25 Sparse Keyword & Hybrid Search with RRF / Alpha Fusion)**, and **Step 9 (Cross-Encoder Reranker Integration)**:
 
 ```
                   ┌─────────────────┐
@@ -35,9 +35,14 @@ The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (F
          └─────────────┐       ┌─────────────┘
                        ↓       ↓
              ┌───────────────────────────┐
-             │     Hybrid Retriever      │ (RRF / Weighted Score Fusion)
+             │ Stage 1: Hybrid Retriever │ (RRF / Weighted Score Fusion)
              └─────────────┬─────────────┘
-                           ↓
+                           ↓ (Top candidate pool)
+             ┌───────────────────────────┐
+             │ Stage 2: Cross-Encoder    │ (ms-marco-MiniLM-L-6-v2)
+             │        Reranker           │
+             └─────────────┬─────────────┘
+                           ↓ (Final high-precision top-k)
                   ┌─────────────────┐
                   │ Context Builder │ (Grounded prompts with citations)
                   └────────┬────────┘
@@ -58,6 +63,7 @@ The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (F
 * **FAISS Vector Search:** Indexes embeddings using Inner Product indexing (`IndexFlatIP`) with L2 normalization for Cosine Similarity.
 * **BM25 Sparse Keyword Search:** Self-contained BM25Okapi inverted index engine with term frequency saturation, document length normalization, and IDF smoothing.
 * **Hybrid Search (RRF & Weighted Fusion):** Combines dense vector semantic relevance with sparse keyword precision using Reciprocal Rank Fusion (RRF) or Alpha-Weighted Min-Max score fusion. Supports `hybrid`, `dense`, and `sparse` search modes.
+* **Cross-Encoder Reranking (Step 9):** Employs `cross-encoder/ms-marco-MiniLM-L-6-v2` to perform full query-passage cross-attention over candidate sets, significantly improving top-rank precision for tricky and ambiguous queries.
 * **Direct LLM HTTP Client:** Fast and lightweight HTTP connection to Google's Gemini API (`gemini-1.5-flash`), featuring prompt grounding rules to prevent model hallucinations.
 
 ---
@@ -68,7 +74,7 @@ The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (F
 rag-knowledge-assistant/
 ├── app/
 │   ├── __init__.py
-│   ├── services.py          # Shared singleton handlers (model, FAISS, BM25, Hybrid)
+│   ├── services.py          # Shared singleton handlers (model, FAISS, BM25, Reranker, Hybrid)
 │   ├── main.py              # FastAPI server entry point
 │   ├── api/
 │   │   ├── __init__.py
@@ -83,7 +89,8 @@ rag-knowledge-assistant/
 │   │   ├── __init__.py
 │   │   ├── vector_search.py # FAISS vector indexer and search manager
 │   │   ├── bm25_search.py   # BM25Okapi sparse keyword indexer
-│   │   └── hybrid_search.py # Hybrid search manager (RRF & Weighted Score fusion)
+│   │   ├── reranker.py      # Cross-Encoder passage reranker (ms-marco-MiniLM-L-6-v2)
+│   │   └── hybrid_search.py # Two-stage Hybrid search manager (RRF / Weighted + Reranking)
 │   └── generation/
 │       ├── __init__.py
 │       ├── prompts.py       # RAG context formatting templates
@@ -92,7 +99,8 @@ rag-knowledge-assistant/
 ├── scratch/
 │   ├── test_ingestion.py    # Verify parsing, chunking, and local embeddings
 │   ├── test_rag.py          # Verify FAISS indexing and prompt retrieval end-to-end
-│   └── test_hybrid.py       # Compare Dense, Sparse (BM25), and Hybrid (RRF) search
+│   ├── test_hybrid.py       # Compare Dense, Sparse (BM25), and Hybrid (RRF) search
+│   └── test_reranker.py     # Verify Two-Stage Hybrid + Cross-Encoder reranking
 ├── tests/
 │   ├── __init__.py
 │   ├── test_parser.py
@@ -100,6 +108,7 @@ rag-knowledge-assistant/
 │   ├── test_vector_search.py
 │   ├── test_bm25.py
 │   ├── test_hybrid_search.py
+│   ├── test_reranker.py
 │   └── test_api.py          # Integration tests for endpoints
 ├── .env.example             # Template for API keys
 ├── .env                     # Local environment file (API keys config)
@@ -151,7 +160,7 @@ The interactive Swagger API documentation will be available at `http://localhost
 ## Running Verification & Tests
 
 ### Run Automated Unit Tests
-Our unit test suite covers parsing logic, chunk boundaries, FAISS dense indexing, BM25 sparse indexing, RRF / Weighted Hybrid fusion, and REST APIs:
+Our unit test suite covers parsing logic, chunk boundaries, FAISS dense indexing, BM25 sparse indexing, RRF / Weighted Hybrid fusion, Cross-Encoder reranking, and REST APIs:
 
 ```powershell
 .venv\Scripts\python -m pytest
@@ -169,7 +178,12 @@ Our unit test suite covers parsing logic, chunk boundaries, FAISS dense indexing
    .venv\Scripts\python scratch/test_hybrid.py
    ```
 
-3. **Verify End-to-End RAG:** Ingests document data, retrieves query context blocks, and queries the LLM:
+3. **Verify Cross-Encoder Reranker Pipeline:** Demonstrates Two-Stage Dense/Sparse/Hybrid candidate retrieval + Cross-Encoder reranking:
+   ```powershell
+   .venv\Scripts\python scratch/test_reranker.py
+   ```
+
+4. **Verify End-to-End RAG:** Ingests document data, retrieves query context blocks, and queries the LLM:
    ```powershell
    .venv\Scripts\python scratch/test_rag.py
    ```
@@ -177,8 +191,7 @@ Our unit test suite covers parsing logic, chunk boundaries, FAISS dense indexing
 ---
 
 ## Upcoming Phases
-* **Step 9:** Cross-Encoder Reranker integration.
-* **Step 10:** Evaluation metrics (Recall@K, MRR) implementation.
+* **Step 10:** Evaluation metrics (Recall@K, MRR, NDCG) implementation.
 * **Step 11:** Semantic caching.
 * **Step 12:** React frontend implementation.
 * **Step 13:** Dockerization.

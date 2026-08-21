@@ -4,6 +4,7 @@ from app.ingestion.embeddings import EmbeddingGenerator
 from app.retrieval.vector_search import FAISSIndex
 from app.retrieval.bm25_search import BM25Index
 from app.retrieval.hybrid_search import HybridRetriever
+from app.retrieval.reranker import CrossEncoderReranker
 
 # Directories for index storage
 DATA_DIR = Path("data")
@@ -14,6 +15,7 @@ BM25_DIR = DATA_DIR / "bm25_index"
 _embed_gen = None
 _faiss_index = None
 _bm25_index = None
+_reranker = None
 
 def get_embedding_generator() -> EmbeddingGenerator:
     """Gets or initializes the global singleton for EmbeddingGenerator."""
@@ -47,12 +49,20 @@ def get_bm25_index() -> BM25Index:
             _bm25_index = BM25Index()
     return _bm25_index
 
+def get_reranker() -> CrossEncoderReranker:
+    """Gets or initializes the global singleton for CrossEncoderReranker."""
+    global _reranker
+    if _reranker is None:
+        _reranker = CrossEncoderReranker(model_name="cross-encoder/ms-marco-MiniLM-L-6-v2")
+    return _reranker
+
 def get_hybrid_retriever() -> HybridRetriever:
-    """Gets or initializes a HybridRetriever combining FAISS and BM25 indices."""
+    """Gets or initializes a HybridRetriever combining FAISS, BM25 indices, and CrossEncoder reranker."""
     return HybridRetriever(
         faiss_index=get_faiss_index(),
         bm25_index=get_bm25_index(),
-        embedding_generator=get_embedding_generator()
+        embedding_generator=get_embedding_generator(),
+        reranker=get_reranker()
     )
 
 def save_indices():

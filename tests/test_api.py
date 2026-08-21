@@ -134,3 +134,25 @@ def test_upload_and_hybrid_query_flow():
         assert response.status_code == 200
         data = response.json()
         assert len(data["sources"]) > 0
+
+    # 6. Query with Cross-Encoder Reranking
+    with patch("app.api.chat.llm.generate") as mock_generate, \
+         patch("app.retrieval.reranker.CrossEncoderReranker.rerank") as mock_rerank:
+        mock_generate.return_value = "Reranked answer."
+        mock_rerank.return_value = [
+            ({"document": "optimization.txt", "page": 1, "text": "Gradient descent is an optimization algorithm"}, 0.99)
+        ]
+        query_payload = {
+            "query": "What is gradient descent?",
+            "top_k": 1,
+            "mode": "hybrid",
+            "rerank": True,
+            "rerank_candidates_k": 10
+        }
+        response = client.post("/api/chat/query", json=query_payload)
+        assert response.status_code == 200
+        data = response.json()
+        assert data["answer"] == "Reranked answer."
+        assert len(data["sources"]) == 1
+        assert data["sources"][0]["document"] == "optimization.txt"
+        mock_rerank.assert_called_once()

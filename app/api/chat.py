@@ -35,6 +35,16 @@ class QueryRequest(BaseModel):
         le=1.0, 
         description="Minimum score threshold to filter irrelevant chunks and mitigate hallucinations."
     )
+    rerank: bool = Field(
+        False,
+        description="Whether to apply Cross-Encoder reranking on retrieved candidate chunks."
+    )
+    rerank_candidates_k: int = Field(
+        20,
+        ge=1,
+        le=100,
+        description="Candidate pool size retrieved before Cross-Encoder reranking."
+    )
 
 class SourceCitation(BaseModel):
     document: str = Field(..., description="The filename of the source document.")
@@ -48,7 +58,7 @@ class QueryResponse(BaseModel):
 @router.post("/query", response_model=QueryResponse)
 async def query_rag(request: QueryRequest):
     """Processes a user question: retrieves relevant chunks using Hybrid (Dense + Sparse) search,
-    filters by confidence threshold, constructs the grounded prompt, and queries the LLM.
+    optionally applies Cross-Encoder reranking, filters by confidence threshold, constructs the grounded prompt, and queries the LLM.
     """
     try:
         faiss_index = get_faiss_index()
@@ -61,14 +71,16 @@ async def query_rag(request: QueryRequest):
                 sources=[]
             )
             
-        # 2. Retrieve top-k chunks using HybridRetriever
+        # 2. Retrieve top-k chunks using HybridRetriever (with optional Cross-Encoder reranking)
         retriever = get_hybrid_retriever()
         retrieved = retriever.search(
             query=request.query,
             top_k=request.top_k,
             mode=request.mode,
             fusion_strategy=request.fusion_strategy,
-            alpha=request.alpha
+            alpha=request.alpha,
+            rerank=request.rerank,
+            rerank_candidates_k=request.rerank_candidates_k
         )
         
         if not retrieved:

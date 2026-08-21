@@ -2,6 +2,7 @@ import numpy as np
 from typing import List, Dict, Any, Tuple, Literal, Optional
 from app.retrieval.vector_search import FAISSIndex
 from app.retrieval.bm25_search import BM25Index
+from app.retrieval.reranker import CrossEncoderReranker
 from app.ingestion.embeddings import EmbeddingGenerator
 
 def _chunk_identifier(chunk: Dict[str, Any]) -> str:
@@ -14,6 +15,7 @@ def _chunk_identifier(chunk: Dict[str, Any]) -> str:
 
 class HybridRetriever:
     """Combines dense semantic vector retrieval (FAISS) and sparse keyword retrieval (BM25)
+    with optional Cross-Encoder reranking.
 
     Supports Reciprocal Rank Fusion (RRF) and Alpha-Weighted Score Normalization fusion.
     """
@@ -23,6 +25,7 @@ class HybridRetriever:
         faiss_index: FAISSIndex,
         bm25_index: BM25Index,
         embedding_generator: Optional[EmbeddingGenerator] = None,
+        reranker: Optional[CrossEncoderReranker] = None,
         default_rrf_k: int = 60
     ):
         """Initializes the HybridRetriever.
@@ -31,11 +34,13 @@ class HybridRetriever:
             faiss_index: FAISSIndex instance for dense embeddings.
             bm25_index: BM25Index instance for sparse keyword search.
             embedding_generator: EmbeddingGenerator instance for query vectorization.
+            reranker: Optional CrossEncoderReranker instance for second-stage reranking.
             default_rrf_k: Ranking constant for Reciprocal Rank Fusion (standard is 60).
         """
         self.faiss_index = faiss_index
         self.bm25_index = bm25_index
         self.embedding_generator = embedding_generator
+        self.reranker = reranker
         self.default_rrf_k = default_rrf_k
 
     def search(
@@ -46,7 +51,9 @@ class HybridRetriever:
         fusion_strategy: Literal["rrf", "weighted"] = "rrf",
         alpha: float = 0.5,
         dense_candidates_k: int = 20,
-        sparse_candidates_k: int = 20
+        sparse_candidates_k: int = 20,
+        rerank: bool = False,
+        rerank_candidates_k: int = 20
     ) -> List[Tuple[Dict[str, Any], float]]:
         """Retrieves and ranks relevant chunks for a user query.
         
@@ -58,23 +65,36 @@ class HybridRetriever:
             alpha: Weight for dense score in weighted fusion (0.0 = pure sparse, 1.0 = pure dense).
             dense_candidates_k: Candidate pool size retrieved from dense index for fusion.
             sparse_candidates_k: Candidate pool size retrieved from sparse index for fusion.
+            rerank: Whether to apply Cross-Encoder second-stage reranking on the candidate pool.
+            rerank_candidates_k: Candidate pool size retrieved from first-stage before reranking.
             
         Returns:
-            A list of tuples: (chunk_metadata, fused_score).
+            A list of tuples: (chunk_metadata, fused_or_reranked_score).
         """
         if not query.strip():
             return []
+
+        if rerank and self.reranker is None:
+            raise ValueError("CrossEncoderReranker is required when rerank=True.")
+
+        stage1_k = rerank_candidates_k if rerank else top_k
 
         # Pure Dense mode
         if mode == "dense":
             if self.embedding_generator is None:
                 raise ValueError("EmbeddingGenerator is required for dense vector search.")
             query_vector = self.embedding_generator.generate(query)
-            return self.faiss_index.search(query_vector, top_k=top_k)
+            dense_candidates = self.faiss_index.search(query_vector, top_k=stage1_k)
+            if rerank and self.reranker is not None:
+                return self.reranker.rerank(query, dense_candidates, top_k=top_k)
+            return dense_candidates
 
         # Pure Sparse mode
         if mode == "sparse":
-            return self.bm25_index.search(query, top_k=top_k)
+            sparse_candidates = self.bm25_index.search(query, top_k=stage1_k)
+            if rerank and self.reranker is not None:
+                return self.reranker.rerank(query, sparse_candidates, top_k=top_k)
+            return sparse_candidates
 
         # Hybrid mode: Retrieve candidates from both sources
         dense_results: List[Tuple[Dict[str, Any], float]] = []
@@ -90,25 +110,36 @@ class HybridRetriever:
         if not dense_results and not sparse_results:
             return []
         if not dense_results:
-            return sparse_results[:top_k]
+            candidates = sparse_results[:stage1_k]
+            if rerank and self.reranker is not None:
+                return self.reranker.rerank(query, candidates, top_k=top_k)
+            return candidates[:top_k]
         if not sparse_results:
-            return dense_results[:top_k]
+            candidates = dense_results[:stage1_k]
+            if rerank and self.reranker is not None:
+                return self.reranker.rerank(query, candidates, top_k=top_k)
+            return candidates[:top_k]
 
         # Combine results using chosen fusion strategy
         if fusion_strategy == "rrf":
-            return self._reciprocal_rank_fusion(
+            fused = self._reciprocal_rank_fusion(
                 dense_results=dense_results,
                 sparse_results=sparse_results,
-                top_k=top_k,
+                top_k=stage1_k,
                 rrf_k=self.default_rrf_k
             )
         else:
-            return self._weighted_score_fusion(
+            fused = self._weighted_score_fusion(
                 dense_results=dense_results,
                 sparse_results=sparse_results,
-                top_k=top_k,
+                top_k=stage1_k,
                 alpha=alpha
             )
+
+        if rerank and self.reranker is not None:
+            return self.reranker.rerank(query, fused, top_k=top_k)
+
+        return fused[:top_k]
 
     def _reciprocal_rank_fusion(
         self,
