@@ -157,6 +157,38 @@ export const api = {
       });
       return handleResponse(res);
     },
+
+    async getArchetypes() {
+      const res = await fetch(`${API_BASE}/evaluation/archetypes`);
+      return handleResponse(res);
+    },
+
+    async runComprehensiveBenchmark({
+      queries = null,
+      strategies = null,
+      topK = 5,
+      kList = [1, 3, 5, 10],
+      alpha = 0.5,
+      rerankCandidatesK = 20,
+      matchKey = 'document',
+    }) {
+      const payload = {
+        queries,
+        strategies,
+        top_k: topK,
+        k_list: kList,
+        alpha,
+        rerank_candidates_k: rerankCandidatesK,
+        match_key: matchKey,
+      };
+
+      const res = await fetch(`${API_BASE}/evaluation/comprehensive-benchmark`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return handleResponse(res);
+    },
   },
 
   // Semantic Cache

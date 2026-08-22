@@ -1,10 +1,15 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from typing import List, Dict, Any, Optional
-from app.services import get_hybrid_retriever
+from app.services import get_hybrid_retriever, get_semantic_cache
 from app.evaluation.metrics import evaluate_query, QueryEvaluationResult
 from app.evaluation.dataset import EvaluationQuery, EvaluationDataset
 from app.evaluation.evaluator import RetrievalEvaluator, DEFAULT_STRATEGIES
+from app.evaluation.benchmark_suite import (
+    BenchmarkSuite,
+    create_comprehensive_benchmark_dataset,
+    BENCHMARK_ARCHETYPES
+)
 
 router = APIRouter()
 
@@ -126,3 +131,43 @@ async def run_evaluation_benchmark(request: EvaluationRunRequest):
         
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Evaluation failed: {str(e)}")
+
+
+@router.get("/archetypes")
+async def get_benchmark_archetypes():
+    """Returns available query archetype definitions and description metadata."""
+    return {
+        "archetypes": BENCHMARK_ARCHETYPES,
+        "sample_dataset": create_comprehensive_benchmark_dataset().model_dump()
+    }
+
+
+@router.post("/comprehensive-benchmark")
+async def run_comprehensive_benchmark(request: EvaluationRunRequest):
+    """Runs the deep latency percentile, multi-archetype, and cache acceleration benchmark suite."""
+    try:
+        retriever = get_hybrid_retriever()
+        cache = get_semantic_cache()
+        suite = BenchmarkSuite(retriever=retriever, semantic_cache=cache)
+        
+        dataset = None
+        if request.queries and len(request.queries) > 0:
+            dataset = EvaluationDataset(
+                name="Custom Benchmark Set",
+                description="User submitted queries",
+                queries=request.queries
+            )
+            
+        results = suite.run_full_benchmark(
+            dataset=dataset,
+            strategies=request.strategies,
+            top_k=request.top_k,
+            k_list=request.k_list,
+            alpha=request.alpha,
+            rerank_candidates_k=request.rerank_candidates_k,
+            match_key=request.match_key
+        )
+        return results
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Comprehensive benchmark failed: {str(e)}")
+

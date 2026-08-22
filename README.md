@@ -6,7 +6,7 @@ A production-style Retrieval-Augmented Generation (RAG) knowledge assistant buil
 
 ## Current Progress & Architecture
 
-The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (FAISS Indexing & basic RAG)**, **Step 7 (Structured Source Citations API)**, **Phase 8 (BM25 Sparse Keyword & Hybrid Search with RRF / Alpha Fusion)**, **Step 9 (Cross-Encoder Reranker Integration)**, **Step 10 (Evaluation Metrics & Retrieval Benchmark Suite)**, **Phase 11 (Two-Tier Semantic Caching with Exact & Vector Similarity Matching)**, and **Step 12 (Modern React Frontend Web Application)**:
+The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (FAISS Indexing & basic RAG)**, **Step 7 (Structured Source Citations API)**, **Phase 8 (BM25 Sparse Keyword & Hybrid Search with RRF / Alpha Fusion)**, **Step 9 (Cross-Encoder Reranker Integration)**, **Step 10 (Evaluation Metrics & Retrieval Benchmark Suite)**, **Phase 11 (Two-Tier Semantic Caching with Exact & Vector Similarity Matching)**, **Step 12 (Modern React Frontend Web Application)**, **Step 13 (Multi-Container Dockerization)**, and **Step 14 (In-Depth Benchmarking & Latency Evaluation Suite)**:
 
 ```
                   ┌─────────────────┐
@@ -64,6 +64,14 @@ The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (F
   - **Evaluation & Benchmark Studio:** Interactive multi-strategy IR benchmark runner with side-by-side comparison matrix, head-to-head win/loss analysis cards, and single-query metric calculator.
   - **Semantic Cache Dashboard:** Live cache telemetry widgets (hit ratio, exact/semantic hits, misses), granular document cache invalidation tool, and query entry inspector.
   - **Architecture Visualizer:** Interactive step-by-step visual diagram explaining the 2-tier cache and 2-stage hybrid retrieval pipeline.
+* **Multi-Container Dockerization (Step 13):** Production Docker environment orchestrated via Docker Compose:
+  - **FastAPI Backend Container:** Lightweight `python:3.11-slim` container with CPU PyTorch and FAISS, volume-persisted index storage, and integrated healthcheck.
+  - **React Frontend Container:** Multi-stage `node:20-alpine` build served via `nginx:alpine` with reverse proxying, Gzip compression, and SPA routing.
+* **In-Depth Benchmarking & Latency Evaluation Suite (Step 14):**
+  - **Multi-Archetype Query Sets:** Profiles exact lexical queries, semantic paraphrases, polysemous/ambiguous queries, multi-aspect synthesis, and negative/out-of-domain queries.
+  - **Latency Percentiles:** Computes P50, P90, P95, and P99 latency distributions across all 7 retrieval strategies.
+  - **Cache Acceleration Profiling:** Validates up to **1500× speedups** for Tier 1 Exact Hash hits ($<1\text{ms}$) and sub-10ms for Tier 2 Semantic Paraphrase hits.
+  - **Automated Report Generation:** Exports `BENCHMARK_REPORT.md` and structured JSON logs.
 
 ---
 
@@ -99,7 +107,8 @@ rag-knowledge-assistant/
 │   │   ├── __init__.py
 │   │   ├── metrics.py       # IR metrics (Recall@K, MRR@K, NDCG@K, Precision@K, MAP@K)
 │   │   ├── dataset.py       # EvaluationQuery and EvaluationDataset container
-│   │   └── evaluator.py     # Multi-strategy benchmark runner and comparison tables
+│   │   ├── evaluator.py     # Multi-strategy benchmark runner and comparison tables
+│   │   └── benchmark_suite.py # In-depth percentile latency & archetype benchmark suite
 │   └── generation/
 │       ├── __init__.py
 │       ├── prompts.py       # RAG context formatting templates
@@ -117,6 +126,8 @@ rag-knowledge-assistant/
 │   │   ├── styles/          # Dark glassmorphic design system
 │   │   ├── App.jsx          # Root application component
 │   │   └── main.jsx         # Vite entry point
+│   ├── nginx.conf           # Nginx reverse proxy configuration
+│   ├── Dockerfile           # Frontend multi-stage Docker build
 │   ├── package.json
 │   └── vite.config.js
 ├── data/                    # Storage folder for uploaded files, indexes, and cache
@@ -126,6 +137,7 @@ rag-knowledge-assistant/
 │   ├── test_hybrid.py       # Compare Dense, Sparse (BM25), and Hybrid (RRF) search
 │   ├── test_reranker.py     # Verify Two-Stage Hybrid + Cross-Encoder reranking
 │   ├── run_evaluation_benchmark.py # Multi-strategy benchmark evaluation runner
+│   ├── run_comprehensive_benchmark.py # In-depth benchmark runner with latency percentiles
 │   └── test_semantic_caching.py # Live demonstration of exact & semantic cache speedups
 ├── tests/
 │   ├── __init__.py
@@ -138,6 +150,9 @@ rag-knowledge-assistant/
 │   ├── test_evaluation.py   # IR metrics & evaluator tests
 │   ├── test_cache.py        # Semantic cache unit & API tests
 │   └── test_api.py          # Integration tests for endpoints
+├── Dockerfile               # Backend FastAPI Dockerfile
+├── docker-compose.yml       # Multi-container Compose configuration
+├── BENCHMARK_REPORT.md      # Generated in-depth IR & latency benchmark report
 ├── .env.example             # Template for API keys
 ├── .env                     # Local environment file (API keys config)
 ├── .gitignore               # Configured file excludes
@@ -150,74 +165,81 @@ rag-knowledge-assistant/
 
 ## Getting Started
 
-### 1. Installation & Virtual Environment Setup
+### Option A: Running with Docker Compose (Recommended)
+Make sure you have Docker Desktop installed.
+
+```powershell
+# 1. Ensure .env has your GEMINI_API_KEY
+copy .env.example .env
+
+# 2. Build and start all containers
+docker compose up --build
+```
+- **React Frontend:** `http://localhost:3000`
+- **FastAPI Backend Swagger Docs:** `http://localhost:8000/docs`
+
+---
+
+### Option B: Running Locally
+
+#### 1. Installation & Virtual Environment Setup
 Make sure you have Python 3.14+ and Node.js v18+ installed.
 
-#### Backend Setup:
+##### Backend Setup:
 ```powershell
-# Create the virtual environment
 uv venv .venv
-
-# Install dependencies
 uv pip install -r requirements.txt
 ```
 
-#### Frontend Setup:
+##### Frontend Setup:
 ```powershell
 cd frontend
 npm install
 ```
 
-### 2. Configure Environment Variables
+#### 2. Configure Environment Variables
 Copy `.env.example` to `.env` and fill in your Google Gemini API key:
-
 ```env
 PORT=8000
 HOST=0.0.0.0
 GEMINI_API_KEY=your-gemini-api-key-here
 ```
 
-### 3. Start the Backend API Server
-Start the FastAPI server locally:
-
+#### 3. Start the Backend API Server
 ```powershell
 .venv\Scripts\python -m uvicorn app.main:app --reload
 ```
+Swagger UI: `http://localhost:8000/docs`
 
-The interactive Swagger API documentation will be available at `http://localhost:8000/docs`.
-
-### 4. Start the React Frontend
+#### 4. Start the React Frontend
 In a new terminal window:
-
 ```powershell
 cd frontend
 npm run dev
 ```
-
-The React web application will be accessible at `http://localhost:5173`.
+Frontend UI: `http://localhost:5173`
 
 ---
 
-## Running Verification & Tests
+## Running Verification & Benchmarks
 
-### Run Automated Unit Tests
-Our unit test suite covers parsing logic, chunk boundaries, FAISS dense indexing, BM25 sparse indexing, RRF / Weighted Hybrid fusion, Cross-Encoder reranking, IR metrics, Semantic Caching, and REST APIs:
-
+### 1. Run Automated Unit Tests
 ```powershell
 .venv\Scripts\python -m pytest
 ```
 
-### Build Frontend Production Bundle
+### 2. Run In-Depth Benchmarking & Latency Evaluation Suite
+```powershell
+.venv\Scripts\python scratch/run_comprehensive_benchmark.py
+```
+This evaluates all 7 retrieval strategies, profiles P50/P90/P95/P99 latency percentiles, calculates cache speedup multipliers, and exports `BENCHMARK_REPORT.md`.
+
+### 3. Build Frontend Production Bundle
 ```powershell
 cd frontend
 npm run build
 ```
 
----
-
-## Upcoming Phases
-* **Step 13:** Dockerization (Multi-container Compose for FastAPI backend and React frontend).
-* **Step 14:** In-depth benchmarking and latency evaluation.
 
 
 

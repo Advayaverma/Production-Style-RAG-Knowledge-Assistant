@@ -1,0 +1,30 @@
+# Virtual environments
+.venv/
+venv/
+env/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Git & IDE
+.git/
+.gitignore
+.vscode/
+.idea/
+.agents/
+.pytest_cache/
+
+# Data and Cache files
+data/
+scratch/
+tests/__pycache__/
+*.log
+
+# Frontend (built separately in frontend/Dockerfile)
+frontend/
+node_modules/
+dist/
+
+# Documentation & Env
+.env
