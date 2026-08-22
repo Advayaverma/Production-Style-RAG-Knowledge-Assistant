@@ -6,7 +6,7 @@ A production-style Retrieval-Augmented Generation (RAG) knowledge assistant buil
 
 ## Current Progress & Architecture
 
-The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (FAISS Indexing & basic RAG)**, **Step 7 (Structured Source Citations API)**, **Phase 8 (BM25 Sparse Keyword & Hybrid Search with RRF / Alpha Fusion)**, and **Step 9 (Cross-Encoder Reranker Integration)**:
+The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (FAISS Indexing & basic RAG)**, **Step 7 (Structured Source Citations API)**, **Phase 8 (BM25 Sparse Keyword & Hybrid Search with RRF / Alpha Fusion)**, **Step 9 (Cross-Encoder Reranker Integration)**, and **Step 10 (Evaluation Metrics & Retrieval Benchmark Suite)**:
 
 ```
                   ┌─────────────────┐
@@ -65,6 +65,7 @@ The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (F
 * **Hybrid Search (RRF & Weighted Fusion):** Combines dense vector semantic relevance with sparse keyword precision using Reciprocal Rank Fusion (RRF) or Alpha-Weighted Min-Max score fusion. Supports `hybrid`, `dense`, and `sparse` search modes.
 * **Cross-Encoder Reranking (Step 9):** Employs `cross-encoder/ms-marco-MiniLM-L-6-v2` to perform full query-passage cross-attention over candidate sets, significantly improving top-rank precision for tricky and ambiguous queries.
 * **Direct LLM HTTP Client:** Fast and lightweight HTTP connection to Google's Gemini API (`gemini-1.5-flash`), featuring prompt grounding rules to prevent model hallucinations.
+* **Evaluation & Benchmark Suite (Step 10):** Information Retrieval evaluation framework computing **Recall@K**, **Precision@K**, **Hit Rate@K**, **MRR@K**, **NDCG@K** (binary and graded relevance), **MAP@K**, and latency profiling across all retrieval strategies with head-to-head win/loss analysis.
 
 ---
 
@@ -79,7 +80,8 @@ rag-knowledge-assistant/
 │   ├── api/
 │   │   ├── __init__.py
 │   │   ├── documents.py     # Dual document uploading and indexing router
-│   │   └── chat.py          # Hybrid RAG grounded query and chat router
+│   │   ├── chat.py          # Hybrid RAG grounded query and chat router
+│   │   └── evaluation.py    # Multi-strategy benchmark evaluation router
 │   ├── ingestion/
 │   │   ├── __init__.py
 │   │   ├── parser.py        # Extracts text page-by-page from uploads
@@ -91,6 +93,11 @@ rag-knowledge-assistant/
 │   │   ├── bm25_search.py   # BM25Okapi sparse keyword indexer
 │   │   ├── reranker.py      # Cross-Encoder passage reranker (ms-marco-MiniLM-L-6-v2)
 │   │   └── hybrid_search.py # Two-stage Hybrid search manager (RRF / Weighted + Reranking)
+│   ├── evaluation/
+│   │   ├── __init__.py
+│   │   ├── metrics.py       # IR metrics (Recall@K, MRR@K, NDCG@K, Precision@K, MAP@K)
+│   │   ├── dataset.py       # EvaluationQuery and EvaluationDataset container
+│   │   └── evaluator.py     # Multi-strategy benchmark runner and comparison tables
 │   └── generation/
 │       ├── __init__.py
 │       ├── prompts.py       # RAG context formatting templates
@@ -100,7 +107,8 @@ rag-knowledge-assistant/
 │   ├── test_ingestion.py    # Verify parsing, chunking, and local embeddings
 │   ├── test_rag.py          # Verify FAISS indexing and prompt retrieval end-to-end
 │   ├── test_hybrid.py       # Compare Dense, Sparse (BM25), and Hybrid (RRF) search
-│   └── test_reranker.py     # Verify Two-Stage Hybrid + Cross-Encoder reranking
+│   ├── test_reranker.py     # Verify Two-Stage Hybrid + Cross-Encoder reranking
+│   └── run_evaluation_benchmark.py # Multi-strategy benchmark evaluation runner
 ├── tests/
 │   ├── __init__.py
 │   ├── test_parser.py
@@ -109,6 +117,7 @@ rag-knowledge-assistant/
 │   ├── test_bm25.py
 │   ├── test_hybrid_search.py
 │   ├── test_reranker.py
+│   ├── test_evaluation.py   # IR metrics & evaluator tests
 │   └── test_api.py          # Integration tests for endpoints
 ├── .env.example             # Template for API keys
 ├── .env                     # Local environment file (API keys config)
@@ -160,7 +169,7 @@ The interactive Swagger API documentation will be available at `http://localhost
 ## Running Verification & Tests
 
 ### Run Automated Unit Tests
-Our unit test suite covers parsing logic, chunk boundaries, FAISS dense indexing, BM25 sparse indexing, RRF / Weighted Hybrid fusion, Cross-Encoder reranking, and REST APIs:
+Our unit test suite covers parsing logic, chunk boundaries, FAISS dense indexing, BM25 sparse indexing, RRF / Weighted Hybrid fusion, Cross-Encoder reranking, IR metrics, and REST APIs:
 
 ```powershell
 .venv\Scripts\python -m pytest
@@ -183,7 +192,12 @@ Our unit test suite covers parsing logic, chunk boundaries, FAISS dense indexing
    .venv\Scripts\python scratch/test_reranker.py
    ```
 
-4. **Verify End-to-End RAG:** Ingests document data, retrieves query context blocks, and queries the LLM:
+4. **Run Retrieval Benchmark Evaluation:** Compares all 7 retrieval strategies across Recall@K, MRR@K, NDCG@K, Precision@K, MAP@K, and Latency:
+   ```powershell
+   .venv\Scripts\python scratch/run_evaluation_benchmark.py
+   ```
+
+5. **Verify End-to-End RAG:** Ingests document data, retrieves query context blocks, and queries the LLM:
    ```powershell
    .venv\Scripts\python scratch/test_rag.py
    ```
@@ -191,9 +205,9 @@ Our unit test suite covers parsing logic, chunk boundaries, FAISS dense indexing
 ---
 
 ## Upcoming Phases
-* **Step 10:** Evaluation metrics (Recall@K, MRR, NDCG) implementation.
 * **Step 11:** Semantic caching.
 * **Step 12:** React frontend implementation.
 * **Step 13:** Dockerization.
 * **Step 14:** In-depth benchmarking and latency evaluation.
+
 
