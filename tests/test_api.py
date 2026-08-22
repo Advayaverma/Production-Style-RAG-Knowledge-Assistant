@@ -157,3 +157,48 @@ def test_upload_and_hybrid_query_flow():
         assert len(data["sources"]) == 1
         assert data["sources"][0]["document"] == "optimization.txt"
         mock_rerank.assert_called_once()
+
+def test_document_summary_reset_and_delete():
+    """Verify document summary retrieval, selective deletion, and full index reset."""
+    # 1. Initially summary is empty
+    summary_resp = client.get("/api/documents/summary")
+    assert summary_resp.status_code == 200
+    summary_data = summary_resp.json()
+    assert summary_data["total_documents"] == 0
+    assert summary_data["total_vectors"] == 0
+    
+    # 2. Upload doc1 and doc2
+    doc1 = {"file": ("doc1.txt", b"First document text about neural networks.", "text/plain")}
+    doc2 = {"file": ("doc2.txt", b"Second document text about support vector machines.", "text/plain")}
+    
+    client.post("/api/documents/upload", files=doc1)
+    client.post("/api/documents/upload", files=doc2)
+    
+    summary_resp = client.get("/api/documents/summary")
+    assert summary_resp.status_code == 200
+    summary_data = summary_resp.json()
+    assert summary_data["total_documents"] == 2
+    assert summary_data["total_vectors"] >= 2
+    assert summary_data["total_sparse_docs"] >= 2
+    
+    # 3. Delete doc1
+    del_resp = client.delete("/api/documents/doc1.txt")
+    assert del_resp.status_code == 200
+    del_data = del_resp.json()
+    assert del_data["status"] == "success"
+    assert del_data["faiss_chunks_removed"] > 0
+    
+    summary_resp = client.get("/api/documents/summary")
+    summary_data = summary_resp.json()
+    assert summary_data["total_documents"] == 1
+    assert summary_data["documents"][0]["filename"] == "doc2.txt"
+    
+    # 4. Reset all indices
+    reset_resp = client.post("/api/documents/reset")
+    assert reset_resp.status_code == 200
+    
+    summary_resp = client.get("/api/documents/summary")
+    summary_data = summary_resp.json()
+    assert summary_data["total_documents"] == 0
+    assert summary_data["total_vectors"] == 0
+

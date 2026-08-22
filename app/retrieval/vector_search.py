@@ -89,6 +89,38 @@ class FAISSIndex:
                 
         return results
 
+    def remove_document(self, filename: str) -> int:
+        """Removes all chunks associated with a given document filename and rebuilds the index.
+        
+        Args:
+            filename: Name of the document to remove.
+            
+        Returns:
+            The number of removed chunks.
+        """
+        remaining_items = [(idx, chunk) for idx, chunk in self.metadata.items() if chunk.get("document") != filename]
+        removed_count = len(self.metadata) - len(remaining_items)
+        if removed_count == 0:
+            return 0
+            
+        # Reconstruct vectors for remaining items
+        if len(remaining_items) > 0 and self.index.ntotal > 0:
+            remaining_vectors = np.array([self.index.reconstruct(int(idx)) for idx, _ in remaining_items], dtype=np.float32)
+            new_index = faiss.IndexFlatIP(self.dimension)
+            new_index.add(remaining_vectors)
+            new_metadata = {}
+            for new_id, (_, chunk) in enumerate(remaining_items):
+                new_metadata[new_id] = chunk
+            self.index = new_index
+            self.metadata = new_metadata
+            self.current_id = len(remaining_items)
+        else:
+            self.index = faiss.IndexFlatIP(self.dimension)
+            self.metadata = {}
+            self.current_id = 0
+            
+        return removed_count
+
     def save(self, directory: str | os.PathLike):
         """Persists the FAISS index and metadata to the specified directory.
         

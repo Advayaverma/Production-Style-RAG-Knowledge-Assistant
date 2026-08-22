@@ -165,6 +165,35 @@ class BM25Index:
                 
         return results
 
+    def remove_document(self, filename: str) -> int:
+        """Removes all chunks associated with a given document filename and rebuilds the BM25 index.
+        
+        Args:
+            filename: Name of the document to remove.
+            
+        Returns:
+            The number of removed chunks.
+        """
+        remaining_chunks = [chunk for chunk in self.metadata.values() if chunk.get("document") != filename]
+        removed_count = len(self.metadata) - len(remaining_chunks)
+        if removed_count == 0:
+            return 0
+            
+        # Reset state and re-add remaining chunks
+        self.corpus_size = 0
+        self.avgdl = 0.0
+        self.doc_lens = {}
+        self.metadata = {}
+        self.inverted_index = defaultdict(list)
+        self.df = defaultdict(int)
+        self.idf = {}
+        self.current_id = 0
+        
+        if remaining_chunks:
+            self.add_chunks(remaining_chunks)
+            
+        return removed_count
+
     def save(self, directory: str | os.PathLike):
         """Persists the BM25 index, vocabulary, statistics, and metadata to disk.
         

@@ -6,7 +6,7 @@ A production-style Retrieval-Augmented Generation (RAG) knowledge assistant buil
 
 ## Current Progress & Architecture
 
-The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (FAISS Indexing & basic RAG)**, **Step 7 (Structured Source Citations API)**, **Phase 8 (BM25 Sparse Keyword & Hybrid Search with RRF / Alpha Fusion)**, **Step 9 (Cross-Encoder Reranker Integration)**, **Step 10 (Evaluation Metrics & Retrieval Benchmark Suite)**, and **Phase 11 (Two-Tier Semantic Caching with Exact & Vector Similarity Matching)**:
+The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (FAISS Indexing & basic RAG)**, **Step 7 (Structured Source Citations API)**, **Phase 8 (BM25 Sparse Keyword & Hybrid Search with RRF / Alpha Fusion)**, **Step 9 (Cross-Encoder Reranker Integration)**, **Step 10 (Evaluation Metrics & Retrieval Benchmark Suite)**, **Phase 11 (Two-Tier Semantic Caching with Exact & Vector Similarity Matching)**, and **Step 12 (Modern React Frontend Web Application)**:
 
 ```
                   ┌─────────────────┐
@@ -58,6 +58,12 @@ The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (F
   - **Tier 1 (Exact Hash Match):** Normalized string matching with $O(1)$ lookup latency ($<1\text{ms}$).
   - **Tier 2 (Semantic Vector Match):** FAISS Cosine Similarity search over query embeddings with configurable threshold ($\ge 0.90$) for sub-10ms paraphrase hits.
   - **Eviction & Lifecycle:** LRU capacity eviction, configurable TTL expiration, document-level cache invalidation on upload, and telemetry stats tracking.
+* **Modern React Frontend Web Application (Step 12):** Built with Vite, React, Lucide icons, and a dark glassmorphic design system:
+  - **Chat Studio:** Conversational query stream, real-time RAG parameter sidebar (Mode, Fusion, Alpha, Top-K, Reranking, Caching), expandable source citation cards, and exact/semantic hit latency badges.
+  - **Document Ingestion Hub:** Drag-and-drop file upload (.pdf, .txt, .md), configurable chunking preview (word, char, sentence, paragraph), and document library management.
+  - **Evaluation & Benchmark Studio:** Interactive multi-strategy IR benchmark runner with side-by-side comparison matrix, head-to-head win/loss analysis cards, and single-query metric calculator.
+  - **Semantic Cache Dashboard:** Live cache telemetry widgets (hit ratio, exact/semantic hits, misses), granular document cache invalidation tool, and query entry inspector.
+  - **Architecture Visualizer:** Interactive step-by-step visual diagram explaining the 2-tier cache and 2-stage hybrid retrieval pipeline.
 
 ---
 
@@ -71,7 +77,7 @@ rag-knowledge-assistant/
 │   ├── main.py              # FastAPI server entry point
 │   ├── api/
 │   │   ├── __init__.py
-│   │   ├── documents.py     # Dual document uploading and indexing router
+│   │   ├── documents.py     # Document upload, summary, delete, and indexing router
 │   │   ├── chat.py          # Hybrid RAG grounded query, cache gateway, and chat router
 │   │   ├── evaluation.py    # Multi-strategy benchmark evaluation router
 │   │   └── cache.py         # Semantic cache management and stats router
@@ -98,6 +104,21 @@ rag-knowledge-assistant/
 │       ├── __init__.py
 │       ├── prompts.py       # RAG context formatting templates
 │       └── llm.py           # Gemini HTTP connector client
+├── frontend/                # Step 12: Modern React + Vite Frontend
+│   ├── src/
+│   │   ├── api/             # Frontend API client
+│   │   ├── components/
+│   │   │   ├── layout/      # Navbar & status indicators
+│   │   │   ├── chat/        # Interactive RAG Chat & Parameters Drawer
+│   │   │   ├── documents/   # File Ingestion & Document Library Hub
+│   │   │   ├── evaluation/  # Multi-strategy Benchmark & Metric Calculator
+│   │   │   ├── cache/       # Semantic Cache Dashboard & Invalidation
+│   │   │   └── architecture/# Interactive Pipeline Visualizer
+│   │   ├── styles/          # Dark glassmorphic design system
+│   │   ├── App.jsx          # Root application component
+│   │   └── main.jsx         # Vite entry point
+│   ├── package.json
+│   └── vite.config.js
 ├── data/                    # Storage folder for uploaded files, indexes, and cache
 ├── scratch/
 │   ├── test_ingestion.py    # Verify parsing, chunking, and local embeddings
@@ -130,14 +151,21 @@ rag-knowledge-assistant/
 ## Getting Started
 
 ### 1. Installation & Virtual Environment Setup
-Make sure you have Python 3.14+ installed. Run the following commands to create a virtual environment and install packages using `uv` (or standard `pip`):
+Make sure you have Python 3.14+ and Node.js v18+ installed.
 
+#### Backend Setup:
 ```powershell
 # Create the virtual environment
 uv venv .venv
 
 # Install dependencies
 uv pip install -r requirements.txt
+```
+
+#### Frontend Setup:
+```powershell
+cd frontend
+npm install
 ```
 
 ### 2. Configure Environment Variables
@@ -153,14 +181,20 @@ GEMINI_API_KEY=your-gemini-api-key-here
 Start the FastAPI server locally:
 
 ```powershell
-# Using the main runner
-.venv\Scripts\python app/main.py
-
-# Or directly through uvicorn
 .venv\Scripts\python -m uvicorn app.main:app --reload
 ```
 
 The interactive Swagger API documentation will be available at `http://localhost:8000/docs`.
+
+### 4. Start the React Frontend
+In a new terminal window:
+
+```powershell
+cd frontend
+npm run dev
+```
+
+The React web application will be accessible at `http://localhost:5173`.
 
 ---
 
@@ -173,43 +207,17 @@ Our unit test suite covers parsing logic, chunk boundaries, FAISS dense indexing
 .venv\Scripts\python -m pytest
 ```
 
-### Run Pipeline Integration Scripts
-
-1. **Verify Ingestion Pipeline:** Runs a text extraction, chunking, and local embedding check:
-   ```powershell
-   .venv\Scripts\python scratch/test_ingestion.py
-   ```
-
-2. **Verify Hybrid Search Pipeline:** Demonstrates Dense vs Sparse vs Hybrid (RRF) retrieval side-by-side:
-   ```powershell
-   .venv\Scripts\python scratch/test_hybrid.py
-   ```
-
-3. **Verify Cross-Encoder Reranker Pipeline:** Demonstrates Two-Stage Dense/Sparse/Hybrid candidate retrieval + Cross-Encoder reranking:
-   ```powershell
-   .venv\Scripts\python scratch/test_reranker.py
-   ```
-
-4. **Run Retrieval Benchmark Evaluation:** Compares all 7 retrieval strategies across Recall@K, MRR@K, NDCG@K, Precision@K, MAP@K, and Latency:
-   ```powershell
-   .venv\Scripts\python scratch/run_evaluation_benchmark.py
-   ```
-
-5. **Verify Semantic Caching:** Demonstrates Cold Run vs Tier 1 Exact Match vs Tier 2 Semantic Paraphrase Cache speedups:
-   ```powershell
-   .venv\Scripts\python scratch/test_semantic_caching.py
-   ```
-
-6. **Verify End-to-End RAG:** Ingests document data, retrieves query context blocks, and queries the LLM:
-   ```powershell
-   .venv\Scripts\python scratch/test_rag.py
-   ```
+### Build Frontend Production Bundle
+```powershell
+cd frontend
+npm run build
+```
 
 ---
 
 ## Upcoming Phases
-* **Step 12:** React frontend implementation.
-* **Step 13:** Dockerization.
+* **Step 13:** Dockerization (Multi-container Compose for FastAPI backend and React frontend).
 * **Step 14:** In-depth benchmarking and latency evaluation.
+
 
 

@@ -7,7 +7,9 @@ from app.services import (
     get_embedding_generator,
     get_faiss_index,
     get_bm25_index,
-    save_indices
+    get_semantic_cache,
+    save_indices,
+    reset_indices
 )
 
 router = APIRouter()
@@ -117,3 +119,86 @@ async def upload_document(
         # Always clean up the temporary upload file
         if temp_file_path.exists():
             temp_file_path.unlink()
+
+
+@router.get("/summary")
+async def get_documents_summary():
+    """Returns a summary of all indexed documents, total chunk counts, pages, and index sizes."""
+    try:
+        faiss_index = get_faiss_index()
+        bm25_index = get_bm25_index()
+        
+        # Aggregate document details from FAISS metadata
+        docs_map = {}
+        for chunk_id, chunk in faiss_index.metadata.items():
+            doc_name = chunk.get("document", "Unknown")
+            page_num = chunk.get("page", 1)
+            
+            if doc_name not in docs_map:
+                docs_map[doc_name] = {
+                    "filename": doc_name,
+                    "chunks_count": 0,
+                    "pages": set(),
+                    "sample_text": chunk.get("text", "")[:120] + "..."
+                }
+            docs_map[doc_name]["chunks_count"] += 1
+            docs_map[doc_name]["pages"].add(page_num)
+            
+        documents_list = []
+        for doc_name, data in docs_map.items():
+            documents_list.append({
+                "filename": doc_name,
+                "chunks_count": data["chunks_count"],
+                "pages_count": len(data["pages"]),
+                "pages_list": sorted(list(data["pages"])),
+                "sample_text": data["sample_text"]
+            })
+            
+        return {
+            "total_documents": len(documents_list),
+            "total_vectors": faiss_index.index.ntotal,
+            "total_sparse_docs": bm25_index.corpus_size,
+            "documents": sorted(documents_list, key=lambda x: x["filename"])
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch documents summary: {str(e)}")
+
+
+@router.post("/reset")
+async def reset_all_indices():
+    """Resets FAISS vector index, BM25 sparse index, and Semantic Cache."""
+    try:
+        reset_indices()
+        return {
+            "status": "success",
+            "message": "Successfully reset FAISS vector index, BM25 sparse index, and Semantic Cache."
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to reset indices: {str(e)}")
+
+
+@router.delete("/{filename}")
+async def delete_document(filename: str):
+    """Deletes all chunks for a given document from FAISS and BM25 indices, and invalidates cache."""
+    try:
+        faiss_index = get_faiss_index()
+        bm25_index = get_bm25_index()
+        cache = get_semantic_cache()
+        
+        faiss_removed = faiss_index.remove_document(filename)
+        bm25_removed = bm25_index.remove_document(filename)
+        cache_invalidated = cache.invalidate_document(filename)
+        
+        save_indices()
+        
+        return {
+            "status": "success",
+            "filename": filename,
+            "faiss_chunks_removed": faiss_removed,
+            "bm25_chunks_removed": bm25_removed,
+            "cache_entries_invalidated": cache_invalidated,
+            "message": f"Successfully removed '{filename}' and invalidated associated cache entries."
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to delete document: {str(e)}")
+
