@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.documents import router as documents_router
 from app.api.chat import router as chat_router
 from app.api.evaluation import router as evaluation_router
+from app.api.cache import router as cache_router
 from dotenv import load_dotenv
 
 # Ensure environment variables are loaded
@@ -10,7 +11,7 @@ load_dotenv()
 
 app = FastAPI(
     title="RAG Knowledge Assistant API",
-    description="A production-style RAG Knowledge Assistant API built from scratch with structured citations, hybrid search, reranking, and evaluation benchmarking.",
+    description="A production-style RAG Knowledge Assistant API built from scratch with structured citations, hybrid search, reranking, evaluation benchmarking, and semantic caching.",
     version="1.0.0"
 )
 
@@ -27,6 +28,7 @@ app.add_middleware(
 app.include_router(documents_router, prefix="/api/documents", tags=["Documents Ingestion"])
 app.include_router(chat_router, prefix="/api/chat", tags=["Query & Chat"])
 app.include_router(evaluation_router, prefix="/api/evaluation", tags=["Evaluation & Benchmarking"])
+app.include_router(cache_router, prefix="/api/cache", tags=["Semantic Caching"])
 
 @app.get("/")
 async def root():

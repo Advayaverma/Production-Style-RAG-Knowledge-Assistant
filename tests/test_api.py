@@ -147,7 +147,8 @@ def test_upload_and_hybrid_query_flow():
             "top_k": 1,
             "mode": "hybrid",
             "rerank": True,
-            "rerank_candidates_k": 10
+            "rerank_candidates_k": 10,
+            "use_cache": False
         }
         response = client.post("/api/chat/query", json=query_payload)
         assert response.status_code == 200

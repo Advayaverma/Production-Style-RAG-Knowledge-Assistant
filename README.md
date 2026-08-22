@@ -6,43 +6,31 @@ A production-style Retrieval-Augmented Generation (RAG) knowledge assistant buil
 
 ## Current Progress & Architecture
 
-The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (FAISS Indexing & basic RAG)**, **Step 7 (Structured Source Citations API)**, **Phase 8 (BM25 Sparse Keyword & Hybrid Search with RRF / Alpha Fusion)**, **Step 9 (Cross-Encoder Reranker Integration)**, and **Step 10 (Evaluation Metrics & Retrieval Benchmark Suite)**:
+The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (FAISS Indexing & basic RAG)**, **Step 7 (Structured Source Citations API)**, **Phase 8 (BM25 Sparse Keyword & Hybrid Search with RRF / Alpha Fusion)**, **Step 9 (Cross-Encoder Reranker Integration)**, **Step 10 (Evaluation Metrics & Retrieval Benchmark Suite)**, and **Phase 11 (Two-Tier Semantic Caching with Exact & Vector Similarity Matching)**:
 
 ```
                   ┌─────────────────┐
-                  │  User Documents │ (PDF / TXT / MD)
+                  │   User Query    │
                   └────────┬────────┘
-                           ↓
-                  ┌─────────────────┐
-                  │ Document Parser │ (Page-by-page PDF / TXT extraction)
-                  └────────┬────────┘
-                           ↓
-                  ┌─────────────────┐
-                  │  Text Chunker   │ (Configurable sliding window)
-                  └────┬───────┬────┘
-                       │       │
-         ┌─────────────┘       └─────────────┐
-         ↓                                   ↓
-┌─────────────────┐                 ┌─────────────────┐
-│ Dense Embeddings│                 │ BM25 Inverted   │
-│ (MiniLM vectors)│                 │   Index (TF/IDF)│
-└────────┬────────┘                 └────────┬────────┘
-         ↓                                   ↓
-┌─────────────────┐                 ┌─────────────────┐
-│ FAISS IndexFlatIP│                │   BM25 Index    │
-└────────┬────────┘                 └────────┬────────┘
-         │                                   │
-         └─────────────┐       ┌─────────────┘
-                       ↓       ↓
-             ┌───────────────────────────┐
-             │ Stage 1: Hybrid Retriever │ (RRF / Weighted Score Fusion)
+                           │
+             ┌─────────────▼─────────────┐
+             │ Tier 1: Exact Hash Cache  │ ──(Exact Hit)──► [ < 1ms Cached Answer ]
              └─────────────┬─────────────┘
-                           ↓ (Top candidate pool)
+                           │ (Miss)
+             ┌─────────────▼─────────────┐
+             │ Tier 2: FAISS Vector Cache│ ──(Semantic Hit)► [ < 10ms Cached Answer ]
+             └─────────────┬─────────────┘
+                           │ (Miss)
+                           ↓
+             ┌───────────────────────────┐
+             │ Stage 1: Hybrid Retriever │ (FAISS Dense + BM25 Sparse Fusion)
+             └─────────────┬─────────────┘
+                           ↓ (Candidate pool)
              ┌───────────────────────────┐
              │ Stage 2: Cross-Encoder    │ (ms-marco-MiniLM-L-6-v2)
              │        Reranker           │
              └─────────────┬─────────────┘
-                           ↓ (Final high-precision top-k)
+                           ↓ (Top-k precision passages)
                   ┌─────────────────┐
                   │ Context Builder │ (Grounded prompts with citations)
                   └────────┬────────┘
@@ -52,7 +40,7 @@ The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (F
                   └────────┬────────┘
                            ↓
                   ┌─────────────────┐
-                  │ Answer + Citations│
+                  │ Answer + Cache  │ (Stores response in Tier 1 & 2 caches)
                   └─────────────────┘
 ```
 
@@ -66,6 +54,10 @@ The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (F
 * **Cross-Encoder Reranking (Step 9):** Employs `cross-encoder/ms-marco-MiniLM-L-6-v2` to perform full query-passage cross-attention over candidate sets, significantly improving top-rank precision for tricky and ambiguous queries.
 * **Direct LLM HTTP Client:** Fast and lightweight HTTP connection to Google's Gemini API (`gemini-1.5-flash`), featuring prompt grounding rules to prevent model hallucinations.
 * **Evaluation & Benchmark Suite (Step 10):** Information Retrieval evaluation framework computing **Recall@K**, **Precision@K**, **Hit Rate@K**, **MRR@K**, **NDCG@K** (binary and graded relevance), **MAP@K**, and latency profiling across all retrieval strategies with head-to-head win/loss analysis.
+* **Two-Tier Semantic Caching (Phase 11):** High-speed gateway intercepting repeated and paraphrased queries:
+  - **Tier 1 (Exact Hash Match):** Normalized string matching with $O(1)$ lookup latency ($<1\text{ms}$).
+  - **Tier 2 (Semantic Vector Match):** FAISS Cosine Similarity search over query embeddings with configurable threshold ($\ge 0.90$) for sub-10ms paraphrase hits.
+  - **Eviction & Lifecycle:** LRU capacity eviction, configurable TTL expiration, document-level cache invalidation on upload, and telemetry stats tracking.
 
 ---
 
@@ -75,13 +67,17 @@ The system has completed **Phase 1 (Ingestion & Text Processing)**, **Phase 2 (F
 rag-knowledge-assistant/
 ├── app/
 │   ├── __init__.py
-│   ├── services.py          # Shared singleton handlers (model, FAISS, BM25, Reranker, Hybrid)
+│   ├── services.py          # Shared singleton handlers (model, FAISS, BM25, Reranker, Hybrid, Cache)
 │   ├── main.py              # FastAPI server entry point
 │   ├── api/
 │   │   ├── __init__.py
 │   │   ├── documents.py     # Dual document uploading and indexing router
-│   │   ├── chat.py          # Hybrid RAG grounded query and chat router
-│   │   └── evaluation.py    # Multi-strategy benchmark evaluation router
+│   │   ├── chat.py          # Hybrid RAG grounded query, cache gateway, and chat router
+│   │   ├── evaluation.py    # Multi-strategy benchmark evaluation router
+│   │   └── cache.py         # Semantic cache management and stats router
+│   ├── cache/
+│   │   ├── __init__.py
+│   │   └── semantic_cache.py # Two-tier exact & vector semantic cache engine
 │   ├── ingestion/
 │   │   ├── __init__.py
 │   │   ├── parser.py        # Extracts text page-by-page from uploads
@@ -102,13 +98,14 @@ rag-knowledge-assistant/
 │       ├── __init__.py
 │       ├── prompts.py       # RAG context formatting templates
 │       └── llm.py           # Gemini HTTP connector client
-├── data/                    # Storage folder for uploaded files and indexes
+├── data/                    # Storage folder for uploaded files, indexes, and cache
 ├── scratch/
 │   ├── test_ingestion.py    # Verify parsing, chunking, and local embeddings
 │   ├── test_rag.py          # Verify FAISS indexing and prompt retrieval end-to-end
 │   ├── test_hybrid.py       # Compare Dense, Sparse (BM25), and Hybrid (RRF) search
 │   ├── test_reranker.py     # Verify Two-Stage Hybrid + Cross-Encoder reranking
-│   └── run_evaluation_benchmark.py # Multi-strategy benchmark evaluation runner
+│   ├── run_evaluation_benchmark.py # Multi-strategy benchmark evaluation runner
+│   └── test_semantic_caching.py # Live demonstration of exact & semantic cache speedups
 ├── tests/
 │   ├── __init__.py
 │   ├── test_parser.py
@@ -118,6 +115,7 @@ rag-knowledge-assistant/
 │   ├── test_hybrid_search.py
 │   ├── test_reranker.py
 │   ├── test_evaluation.py   # IR metrics & evaluator tests
+│   ├── test_cache.py        # Semantic cache unit & API tests
 │   └── test_api.py          # Integration tests for endpoints
 ├── .env.example             # Template for API keys
 ├── .env                     # Local environment file (API keys config)
@@ -169,7 +167,7 @@ The interactive Swagger API documentation will be available at `http://localhost
 ## Running Verification & Tests
 
 ### Run Automated Unit Tests
-Our unit test suite covers parsing logic, chunk boundaries, FAISS dense indexing, BM25 sparse indexing, RRF / Weighted Hybrid fusion, Cross-Encoder reranking, IR metrics, and REST APIs:
+Our unit test suite covers parsing logic, chunk boundaries, FAISS dense indexing, BM25 sparse indexing, RRF / Weighted Hybrid fusion, Cross-Encoder reranking, IR metrics, Semantic Caching, and REST APIs:
 
 ```powershell
 .venv\Scripts\python -m pytest
@@ -197,7 +195,12 @@ Our unit test suite covers parsing logic, chunk boundaries, FAISS dense indexing
    .venv\Scripts\python scratch/run_evaluation_benchmark.py
    ```
 
-5. **Verify End-to-End RAG:** Ingests document data, retrieves query context blocks, and queries the LLM:
+5. **Verify Semantic Caching:** Demonstrates Cold Run vs Tier 1 Exact Match vs Tier 2 Semantic Paraphrase Cache speedups:
+   ```powershell
+   .venv\Scripts\python scratch/test_semantic_caching.py
+   ```
+
+6. **Verify End-to-End RAG:** Ingests document data, retrieves query context blocks, and queries the LLM:
    ```powershell
    .venv\Scripts\python scratch/test_rag.py
    ```
@@ -205,7 +208,6 @@ Our unit test suite covers parsing logic, chunk boundaries, FAISS dense indexing
 ---
 
 ## Upcoming Phases
-* **Step 11:** Semantic caching.
 * **Step 12:** React frontend implementation.
 * **Step 13:** Dockerization.
 * **Step 14:** In-depth benchmarking and latency evaluation.

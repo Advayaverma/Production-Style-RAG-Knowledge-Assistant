@@ -82,7 +82,12 @@ async def upload_document(
         bm25_index = get_bm25_index()
         bm25_index.add_chunks(chunks)
         
-        # 4. Persist both index changes to disk
+        # 4. Invalidate any existing cached queries referencing this document filename
+        from app.services import get_semantic_cache
+        cache = get_semantic_cache()
+        cache.invalidate_document(file.filename)
+        
+        # 5. Persist index changes and cache to disk
         save_indices()
         
         return {
